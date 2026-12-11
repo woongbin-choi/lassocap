@@ -1,0 +1,154 @@
+import AppKit
+import Carbon.HIToolbox
+
+/// 캡처 모양 종류. 순서가 기본 단축키 숫자(1~4)와 오버레이 안 숫자키 전환 순서다.
+enum ShapeKind: String, CaseIterable, Codable {
+    case rectangle, triangle, ellipse, freeform
+
+    var title: String {
+        switch self {
+        case .rectangle: return "사각형"
+        case .triangle: return "삼각형"
+        case .ellipse: return "원"
+        case .freeform: return "자유형"
+        }
+    }
+
+    var digit: Int { ShapeKind.allCases.firstIndex(of: self)! + 1 }
+
+    static func fromDigit(_ d: Int) -> ShapeKind? {
+        guard d >= 1, d <= allCases.count else { return nil }
+        return allCases[d - 1]
+    }
+}
+
+/// 전역 단축키 한 개. modifiers 는 Carbon 비트(cmdKey, shiftKey ...).
+struct KeyCombo: Codable, Equatable {
+    var keyCode: UInt32
+    var modifiers: UInt32
+    var keyLabel: String
+
+    var display: String {
+        var s = ""
+        if modifiers & UInt32(controlKey) != 0 { s += "⌃" }
+        if modifiers & UInt32(optionKey) != 0 { s += "⌥" }
+        if modifiers & UInt32(shiftKey) != 0 { s += "⇧" }
+        if modifiers & UInt32(cmdKey) != 0 { s += "⌘" }
+        return s + keyLabel
+    }
+
+    func sameKeys(as other: KeyCombo) -> Bool {
+        keyCode == other.keyCode && modifiers == other.modifiers
+    }
+
+    static func carbonModifiers(from flags: NSEvent.ModifierFlags) -> UInt32 {
+        var m: UInt32 = 0
+        if flags.contains(.command) { m |= UInt32(cmdKey) }
+        if flags.contains(.shift) { m |= UInt32(shiftKey) }
+        if flags.contains(.option) { m |= UInt32(optionKey) }
+        if flags.contains(.control) { m |= UInt32(controlKey) }
+        return m
+    }
+
+    /// 수정키를 뺀 키 자체의 표시 이름 (⇧1 이 "!" 로 보이지 않게).
+    static func label(for event: NSEvent) -> String {
+        let special: [UInt16: String] = [
+            49: "Space", 36: "↩", 76: "⌤", 48: "⇥", 51: "⌫", 117: "⌦", 53: "⎋",
+            123: "←", 124: "→", 125: "↓", 126: "↑", 115: "↖", 119: "↘", 116: "⇞", 121: "⇟",
+            122: "F1", 120: "F2", 99: "F3", 118: "F4", 96: "F5", 97: "F6",
+            98: "F7", 100: "F8", 101: "F9", 109: "F10", 103: "F11", 111: "F12",
+        ]
+        if let s = special[event.keyCode] { return s }
+        return asciiLabel(keyCode: event.keyCode) ?? "Key\(event.keyCode)"
+    }
+
+    /// 키 위치를 영문 자판 기준 글자로 바꾼다. 한글 입력 상태에서도 "ㅁ" 가 아니라 "A" 로 보이게.
+    static func asciiLabel(keyCode: UInt16) -> String? {
+        guard let source = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue(),
+              let raw = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return nil }
+        let data = Unmanaged<CFData>.fromOpaque(raw).takeUnretainedValue() as Data
+        var deadKeys: UInt32 = 0
+        var chars = [UniChar](repeating: 0, count: 4)
+        var length = 0
+        let st = data.withUnsafeBytes { buf -> OSStatus in
+            guard let layout = buf.baseAddress?.assumingMemoryBound(to: UCKeyboardLayout.self) else { return -1 }
+            return UCKeyTranslate(layout, keyCode, UInt16(kUCKeyActionDisplay), 0, UInt32(LMGetKbdType()),
+                                  OptionBits(kUCKeyTranslateNoDeadKeysBit), &deadKeys, 4, &length, &chars)
+        }
+        guard st == noErr, length > 0 else { return nil }
+        return String(utf16CodeUnits: chars, count: length).uppercased()
+    }
+}
+
+/// UserDefaults 에 저장되는 사용자 설정.
+final class Settings {
+    static let shared = Settings()
+    private let d = UserDefaults.standard
+
+    /// 기본값: ⇧1 사각형 · ⇧2 삼각형 · ⇧3 원 · ⇧4 자유형
+    static let defaultHotkeys: [ShapeKind: KeyCombo] = [
+        .rectangle: KeyCombo(keyCode: UInt32(kVK_ANSI_1), modifiers: UInt32(shiftKey), keyLabel: "1"),
+        .triangle: KeyCombo(keyCode: UInt32(kVK_ANSI_2), modifiers: UInt32(shiftKey), keyLabel: "2"),
+        .ellipse: KeyCombo(keyCode: UInt32(kVK_ANSI_3), modifiers: UInt32(shiftKey), keyLabel: "3"),
+        .freeform: KeyCombo(keyCode: UInt32(kVK_ANSI_4), modifiers: UInt32(shiftKey), keyLabel: "4"),
+    ]
+
+    var hotkeys: [ShapeKind: KeyCombo] {
+        get {
+            var result = Settings.defaultHotkeys
+            if let data = d.data(forKey: "hotkeys"),
+               let saved = try? JSONDecoder().decode([String: KeyCombo].self, from: data) {
+                for (k, v) in saved { if let kind = ShapeKind(rawValue: k) { result[kind] = v } }
+            }
+            return result
+        }
+        set {
+            let raw = Dictionary(uniqueKeysWithValues: newValue.map { ($0.key.rawValue, $0.value) })
+            d.set(try? JSONEncoder().encode(raw), forKey: "hotkeys")
+        }
+    }
+
+    func resetHotkeys() { d.removeObject(forKey: "hotkeys") }
+
+    var hotkeysPaused: Bool {
+        get { d.bool(forKey: "hotkeysPaused") }
+        set { d.set(newValue, forKey: "hotkeysPaused") }
+    }
+
+    /// 오버레이 팔레트·메뉴에 나오는 기본 색. key 는 오버레이에서 누르는 글자.
+    /// keyCode 는 키 위치라 한글 입력 상태에서도 같은 키로 동작한다.
+    static let presetColors: [(name: String, hex: String, key: Character, keyCode: UInt16)] = [
+        ("빨강", "FF2626", "r", UInt16(kVK_ANSI_R)), ("주황", "FF8A00", "o", UInt16(kVK_ANSI_O)),
+        ("노랑", "FFD600", "y", UInt16(kVK_ANSI_Y)), ("초록", "22C55E", "g", UInt16(kVK_ANSI_G)),
+        ("파랑", "2F7BFF", "b", UInt16(kVK_ANSI_B)), ("보라", "A855F7", "p", UInt16(kVK_ANSI_P)),
+        ("검정", "000000", "k", UInt16(kVK_ANSI_K)), ("흰색", "FFFFFF", "w", UInt16(kVK_ANSI_W)),
+    ]
+
+    /// 강조 브러시 색(RRGGBB). 마지막으로 쓴 색이 다음 캡처의 기본값이 된다.
+    var strokeColorHex: String {
+        get { d.string(forKey: "strokeColorHex") ?? "FF2626" }
+        set { d.set(newValue.uppercased(), forKey: "strokeColorHex") }
+    }
+
+    var strokeColor: CGColor { Settings.color(hex: strokeColorHex) }
+
+    static func color(hex: String) -> CGColor {
+        let v = UInt32(hex, radix: 16) ?? 0xFF2626
+        return CGColor(srgbRed: CGFloat((v >> 16) & 0xFF) / 255,
+                       green: CGFloat((v >> 8) & 0xFF) / 255,
+                       blue: CGFloat(v & 0xFF) / 255, alpha: 1)
+    }
+
+    static func hex(from color: NSColor) -> String {
+        let c = color.usingColorSpace(.sRGB) ?? .red
+        let r = Int((c.redComponent * 255).rounded()), g = Int((c.greenComponent * 255).rounded()),
+            b = Int((c.blueComponent * 255).rounded())
+        return String(format: "%02X%02X%02X", r, g, b)
+    }
+
+    /// 모양 바깥(사각 bounding box 안)을 흰색으로 채울지. 끄면 투명 PNG.
+    var fillWhite: Bool {
+        get { d.object(forKey: "fillWhite") == nil ? true : d.bool(forKey: "fillWhite") }
+        set { d.set(newValue, forKey: "fillWhite") }
+    }
+}

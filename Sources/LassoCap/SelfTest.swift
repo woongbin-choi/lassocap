@@ -1,0 +1,285 @@
+import AppKit
+
+/// 화면 기록 권한 없이 자르기·합성·클립보드 쓰기를 검증한다.
+/// `LassoCap --selftest <출력폴더>` : 모양별 PNG 를 만들고, 전용 페이스트보드(일반 클립보드 아님)에 써서 되읽는다.
+enum SelfTest {
+    static func run(outDir: String) -> Int32 {
+        let size = CGSize(width: 800, height: 600)
+        let scale: CGFloat = 2
+        guard let screen = makeFakeScreen(size: size, scale: scale) else {
+            print("FAIL: 가짜 화면 이미지 생성 실패"); return 1
+        }
+        try? FileManager.default.createDirectory(atPath: outDir, withIntermediateDirectories: true)
+        let pb = NSPasteboard(name: NSPasteboard.Name("LassoCapSelfTest"))
+        defer { pb.releaseGlobally() }
+
+        let start = CGPoint(x: 100, y: 100), end = CGPoint(x: 500, y: 400)
+        var circlePts: [CGPoint] = []
+        for i in 0..<60 {
+            let t = Double(i) / 60 * 2 * .pi
+            circlePts.append(CGPoint(x: 300 + 200 * cos(t), y: 250 + 120 * sin(t) + 30 * sin(3 * t)))
+        }
+        let stroke = Stroke(path: smoothPath([CGPoint(x: 250, y: 220), CGPoint(x: 300, y: 260), CGPoint(x: 350, y: 230)], closed: false),
+                            width: 6, color: CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+        var failures = 0
+        for kind in ShapeKind.allCases {
+            for constrained in [false, true] {
+                let path = kind.shape.path(start: start, current: end, points: circlePts, constrained: constrained)
+                guard let img = Cropper.render(screenImage: screen, screenSize: size, clip: path,
+                                               strokes: [stroke], fillWhite: kind != .ellipse) else {
+                    print("FAIL \(kind.rawValue): render nil"); failures += 1; continue
+                }
+                let box = path.boundingBoxOfPath.integral
+                let expectW = Int(box.width * scale), expectH = Int(box.height * scale)
+                let sizeOK = abs(img.width - expectW) <= 2 && abs(img.height - expectH) <= 2
+                ClipboardWriter.write(img, pointScale: scale, to: pb)
+                let types = pb.types ?? []
+                let back = pb.data(forType: .png).flatMap { NSBitmapImageRep(data: $0) }
+                let pbOK = types.contains(.png) && types.contains(.tiff) && back?.pixelsWide == img.width
+                let file = "\(outDir)/\(kind.rawValue)\(constrained ? "-constrained" : "").png"
+                if let png = NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:]) {
+                    try? png.write(to: URL(fileURLWithPath: file))
+                }
+                let ok = sizeOK && pbOK
+                if !ok { failures += 1 }
+                print("\(ok ? "PASS" : "FAIL") \(kind.rawValue)\(constrained ? " ⇧" : "") \(img.width)x\(img.height) (기대 \(expectW)x\(expectH)) pasteboard=\(pbOK) → \(file)")
+            }
+        }
+        // 강조 색: 프리셋 hex → CGColor → hex 가 그대로 돌아오는지, 렌더 결과 획 픽셀이 그 색인지
+        for preset in Settings.presetColors {
+            let back = Settings.hex(from: NSColor(cgColor: Settings.color(hex: preset.hex))!)
+            let path = CGPath(rect: CGRect(x: 100, y: 100, width: 200, height: 200), transform: nil)
+            let line = CGMutablePath()
+            line.move(to: CGPoint(x: 120, y: 200)); line.addLine(to: CGPoint(x: 280, y: 200))
+            let img = Cropper.render(screenImage: screen, screenSize: size, clip: path,
+                                     strokes: [Stroke(path: line, width: 10, color: Settings.color(hex: preset.hex))],
+                                     fillWhite: true)
+            let rep = img.map { NSBitmapImageRep(cgImage: $0) }
+            // colorAt 은 색공간 변환이 끼므로 원시 바이트(sRGB 컨텍스트)를 직접 읽는다
+            var raw = [Int](repeating: 0, count: 4)
+            rep?.getPixel(&raw, atX: 200, y: 200)
+            let px = String(format: "%02X%02X%02X", raw[0], raw[1], raw[2])
+            let ok = back == preset.hex && px == preset.hex
+            if !ok { failures += 1 }
+            print("\(ok ? "PASS" : "FAIL") color \(preset.name) hex=\(back) 획픽셀=\(px)")
+        }
+        failures += overlayInteractionTests(screen: screen, size: size, scale: scale)
+        failures += keyboardTests(screen: screen, size: size, scale: scale)
+        // 단축키 녹화 표시: 한글 입력 상태여도 영문 자판 글자로
+        for (code, want) in [(UInt16(0), "A"), (UInt16(6), "Z"), (UInt16(18), "1"), (UInt16(21), "4")] {
+            let got = KeyCombo.asciiLabel(keyCode: code) ?? "nil"
+            let ok = got == want
+            if !ok { failures += 1 }
+            print("\(ok ? "PASS" : "FAIL") 단축키 표시 keyCode \(code) → \(got)")
+        }
+        print(failures == 0 ? "ALL PASS" : "\(failures) FAIL")
+        return failures == 0 ? 0 : 1
+    }
+
+    /// 실제 NSEvent 를 OverlayView 에 직접 넣어 마우스 흐름을 검증한다(화면 권한 불필요).
+    private static func overlayInteractionTests(screen: CGImage, size: CGSize, scale: CGFloat) -> Int {
+        var failures = 0
+        var t: TimeInterval = 1000
+        func ev(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat, clicks: Int = 1,
+                flags: NSEvent.ModifierFlags = [], win: NSWindow) -> NSEvent {
+            t += 0.05
+            return NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: y), modifierFlags: flags,
+                                      timestamp: t, windowNumber: win.windowNumber, context: nil,
+                                      eventNumber: 0, clickCount: clicks, pressure: 1)!
+        }
+        /// 시나리오 하나: 새 오버레이를 만들고 steps 를 실행한 뒤 복사됐는지/이미지 크기를 돌려준다.
+        func scenario(_ name: String, shape: ShapeKind, expectCopy: Bool, expectSize: (Int, Int)? = nil,
+                      _ steps: (OverlayView, NSWindow) -> Void) {
+            let pb = NSPasteboard(name: NSPasteboard.Name("LassoCapSelfTest-\(name)"))
+            pb.clearContents()
+            defer { pb.releaseGlobally() }
+            let win = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: .borderless,
+                               backing: .buffered, defer: true)
+            let view = OverlayView(frame: NSRect(origin: .zero, size: size), image: screen, scale: scale, shape: shape)
+            win.contentView = view
+            let oc = OverlayController(shots: [], shape: shape, previousApp: nil)
+            oc.pasteboard = pb
+            oc.attachForTesting(view)
+            steps(view, win)
+            let rep = pb.data(forType: .png).flatMap { NSBitmapImageRep(data: $0) }
+            var ok = (rep != nil) == expectCopy
+            if let e = expectSize, let rep { ok = ok && rep.pixelsWide == e.0 && rep.pixelsHigh == e.1 }
+            if !ok { failures += 1 }
+            let got = rep.map { "\($0.pixelsWide)x\($0.pixelsHigh)" } ?? "복사 안 됨"
+            print("\(ok ? "PASS" : "FAIL") 조작 \(name): \(got)")
+        }
+        func select(_ v: OverlayView, _ w: NSWindow, flags: NSEvent.ModifierFlags = []) {
+            v.mouseDown(with: ev(.leftMouseDown, 100, 100, flags: flags, win: w))
+            v.mouseDragged(with: ev(.leftMouseDragged, 200, 150, flags: flags, win: w))
+            v.mouseDragged(with: ev(.leftMouseDragged, 300, 200, flags: flags, win: w))
+            v.mouseUp(with: ev(.leftMouseUp, 300, 200, flags: flags, win: w))
+        }
+        func stroke(_ v: OverlayView, _ w: NSWindow) {
+            v.mouseDown(with: ev(.leftMouseDown, 150, 150, win: w))
+            v.mouseDragged(with: ev(.leftMouseDragged, 200, 170, win: w))
+            v.mouseDragged(with: ev(.leftMouseDragged, 250, 160, win: w))
+            v.mouseUp(with: ev(.leftMouseUp, 250, 160, win: w))
+        }
+        func doubleClick(_ v: OverlayView, _ w: NSWindow, at x: CGFloat = 220, _ y: CGFloat = 140) {
+            v.mouseDown(with: ev(.leftMouseDown, x, y, clicks: 1, win: w))
+            v.mouseUp(with: ev(.leftMouseUp, x, y, clicks: 1, win: w))
+            v.mouseDown(with: ev(.leftMouseDown, x, y, clicks: 2, win: w))
+            v.mouseUp(with: ev(.leftMouseUp, x, y, clicks: 2, win: w))
+        }
+        let full = (Int(200 * scale), Int(100 * scale))
+        scenario("영역만 잡고 더블클릭", shape: .rectangle, expectCopy: true, expectSize: full) { v, w in
+            select(v, w); doubleClick(v, w)
+        }
+        scenario("강조 1번 후 더블클릭", shape: .rectangle, expectCopy: true, expectSize: full) { v, w in
+            select(v, w); stroke(v, w); doubleClick(v, w)
+        }
+        scenario("강조 여러 번 후 더블클릭", shape: .freeform, expectCopy: true) { v, w in
+            select(v, w); stroke(v, w); stroke(v, w); doubleClick(v, w, at: 180, 160)
+        }
+        scenario("강조 직후 같은 자리 클릭은 복사 아님", shape: .rectangle, expectCopy: false) { v, w in
+            select(v, w); stroke(v, w)
+            v.mouseDown(with: ev(.leftMouseDown, 250, 160, clicks: 2, win: w))
+            v.mouseUp(with: ev(.leftMouseUp, 250, 160, clicks: 2, win: w))
+        }
+        scenario("⇧1 누른 손 그대로 드래그해도 비율 고정 안 됨", shape: .rectangle, expectCopy: true, expectSize: full) { v, w in
+            // 단축키의 ⇧ 를 아직 안 뗀 채 오버레이가 열린 상태: 정사각형이 되면 안 된다
+            v.shiftReleasedSinceOpen = false
+            select(v, w, flags: .shift); doubleClick(v, w)
+        }
+        scenario("⇧ 한 번 뗐다가 다시 누르면 정사각형", shape: .rectangle, expectCopy: true,
+                 expectSize: (Int(200 * scale), Int(200 * scale))) { v, w in
+            v.shiftReleasedSinceOpen = false
+            v.flagsChanged(with: NSEvent.keyEvent(with: .flagsChanged, location: .zero, modifierFlags: [],
+                                                  timestamp: 0, windowNumber: w.windowNumber, context: nil,
+                                                  characters: "", charactersIgnoringModifiers: "",
+                                                  isARepeat: false, keyCode: 56)!)
+            select(v, w, flags: .shift); doubleClick(v, w)
+        }
+        return failures
+    }
+
+    /// 키보드 조작 검증. 사용자는 한글 입력 상태로 쓰므로 글자를 한글 자모로 넣어
+    /// "키 위치(keyCode)" 로 판별하는지 확인한다. AppKit 처럼 ⌘ 조합은 performKeyEquivalent 를 먼저 거친다.
+    private static func keyboardTests(screen: CGImage, size: CGSize, scale: CGFloat) -> Int {
+        var failures = 0
+        var t: TimeInterval = 5000
+        let savedColor = Settings.shared.strokeColorHex
+        defer { Settings.shared.strokeColorHex = savedColor }
+
+        func mouse(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat, clicks: Int = 1, _ w: NSWindow) -> NSEvent {
+            t += 0.05
+            return NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: y), modifierFlags: [], timestamp: t,
+                                      windowNumber: w.windowNumber, context: nil, eventNumber: 0,
+                                      clickCount: clicks, pressure: 1)!
+        }
+        /// 한 키 누르기. chars 는 한글 입력 상태에서 실제로 들어오는 글자.
+        func press(_ v: OverlayView, _ w: NSWindow, keyCode: UInt16, chars: String, flags: NSEvent.ModifierFlags = []) {
+            t += 0.05
+            let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: t,
+                                     windowNumber: w.windowNumber, context: nil, characters: chars,
+                                     charactersIgnoringModifiers: chars, isARepeat: false, keyCode: keyCode)!
+            if flags.contains(.command), v.performKeyEquivalent(with: e) { return }
+            v.keyDown(with: e)
+        }
+        func select(_ v: OverlayView, _ w: NSWindow) {
+            v.mouseDown(with: mouse(.leftMouseDown, 100, 100, w))
+            v.mouseDragged(with: mouse(.leftMouseDragged, 200, 150, w))
+            v.mouseDragged(with: mouse(.leftMouseDragged, 300, 200, w))
+            v.mouseUp(with: mouse(.leftMouseUp, 300, 200, w))
+        }
+        func stroke(_ v: OverlayView, _ w: NSWindow) {
+            v.mouseDown(with: mouse(.leftMouseDown, 150, 150, w))
+            v.mouseDragged(with: mouse(.leftMouseDragged, 200, 170, w))
+            v.mouseDragged(with: mouse(.leftMouseDragged, 250, 160, w))
+            v.mouseUp(with: mouse(.leftMouseUp, 250, 160, w))
+        }
+        func check(_ name: String, shape: ShapeKind = .rectangle,
+                   _ body: (OverlayView, NSWindow, OverlayController, NSPasteboard, ClosedFlag) -> Bool) {
+            let pb = NSPasteboard(name: NSPasteboard.Name("LassoCapKeyTest"))
+            pb.clearContents()
+            defer { pb.releaseGlobally() }
+            let w = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: .borderless,
+                             backing: .buffered, defer: true)
+            let v = OverlayView(frame: NSRect(origin: .zero, size: size), image: screen, scale: scale, shape: shape)
+            w.contentView = v
+            let oc = OverlayController(shots: [], shape: shape, previousApp: nil)
+            oc.pasteboard = pb
+            let closed = ClosedFlag()
+            oc.onClose = { closed.value = true }
+            oc.attachForTesting(v)
+            let ok = body(v, w, oc, pb, closed)
+            if !ok { failures += 1 }
+            print("\(ok ? "PASS" : "FAIL") 키 \(name)")
+        }
+        let kZ: UInt16 = 6, kDelete: UInt16 = 51, kG: UInt16 = 5, k2: UInt16 = 19, kEnter: UInt16 = 36, kEsc: UInt16 = 53
+
+        check("⌘Z(한글 상태) 강조 2개 → 1개") { v, w, _, _, _ in
+            select(v, w); stroke(v, w); stroke(v, w)
+            press(v, w, keyCode: kZ, chars: "ㅋ", flags: .command)
+            return v.strokes.count == 1
+        }
+        check("⌘Z 반복: 강조 다 지우고 영역 선택까지 취소, 다시 드래그 가능") { v, w, _, _, _ in
+            select(v, w); stroke(v, w)
+            press(v, w, keyCode: kZ, chars: "ㅋ", flags: .command)
+            press(v, w, keyCode: kZ, chars: "ㅋ", flags: .command)
+            let cleared = v.strokes.isEmpty && v.selection == nil && v.phaseName == "idle"
+            select(v, w)
+            return cleared && v.selection != nil
+        }
+        check("Delete 키도 되돌리기") { v, w, _, _, _ in
+            select(v, w); stroke(v, w)
+            press(v, w, keyCode: kDelete, chars: "\u{7F}")
+            return v.strokes.isEmpty
+        }
+        check("G(한글 ㅎ) → 다음 획이 초록") { v, w, _, _, _ in
+            select(v, w)
+            press(v, w, keyCode: kG, chars: "ㅎ")
+            stroke(v, w)
+            return v.strokes.last.map { Settings.hex(from: NSColor(cgColor: $0.color)!) } == "22C55E"
+        }
+        check("숫자 2 → 삼각형") { v, w, _, _, _ in
+            press(v, w, keyCode: k2, chars: "2")
+            return v.shape == .triangle
+        }
+        check("Enter → 복사") { v, w, _, pb, closed in
+            select(v, w); stroke(v, w)
+            press(v, w, keyCode: kEnter, chars: "\r")
+            return pb.data(forType: .png) != nil && closed.value
+        }
+        check("ESC → 복사 없이 닫힘") { v, w, _, pb, closed in
+            select(v, w)
+            press(v, w, keyCode: kEsc, chars: "\u{1B}")
+            return pb.data(forType: .png) == nil && closed.value
+        }
+        return failures
+    }
+
+    /// 격자와 글자가 있는 가짜 화면(Retina 배율 픽셀).
+    private static func makeFakeScreen(size: CGSize, scale: CGFloat) -> CGImage? {
+        let w = Int(size.width * scale), h = Int(size.height * scale)
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.scaleBy(x: scale, y: scale)
+        ctx.setFillColor(CGColor(red: 0.2, green: 0.5, blue: 0.9, alpha: 1))
+        ctx.fill(CGRect(origin: .zero, size: size))
+        ctx.setStrokeColor(CGColor(gray: 1, alpha: 0.5))
+        for x in stride(from: 0, through: size.width, by: 50) {
+            ctx.move(to: CGPoint(x: x, y: 0)); ctx.addLine(to: CGPoint(x: x, y: size.height))
+        }
+        for y in stride(from: 0, through: size.height, by: 50) {
+            ctx.move(to: CGPoint(x: 0, y: y)); ctx.addLine(to: CGPoint(x: size.width, y: y))
+        }
+        ctx.strokePath()
+        let ns = NSGraphicsContext(cgContext: ctx, flipped: false)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = ns
+        NSAttributedString(string: "LassoCap 테스트 화면 ↑ 위쪽", attributes: [
+            .font: NSFont.boldSystemFont(ofSize: 28), .foregroundColor: NSColor.white,
+        ]).draw(at: NSPoint(x: 140, y: 330))
+        NSGraphicsContext.restoreGraphicsState()
+        return ctx.makeImage()
+    }
+}
+
+final class ClosedFlag { var value = false }

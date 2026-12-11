@@ -1,0 +1,42 @@
+#!/bin/bash
+# LassoCap.app 을 dist/ 에 만든다. 서명 인증서가 있으면 그걸로 서명해서
+# 재빌드해도 화면 기록 권한이 풀리지 않게 한다. (SIGN_IDENTITY 로 직접 지정 가능)
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+# Apple Silicon + 인텔 맥 양쪽에서 돌아가는 유니버설 바이너리
+swift build -c release --arch arm64 --arch x86_64
+BIN=.build/apple/Products/Release/LassoCap
+APP=dist/LassoCap.app
+rm -rf "$APP"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+cp "$BIN" "$APP/Contents/MacOS/LassoCap"
+
+cat > "$APP/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>LassoCap</string>
+  <key>CFBundleDisplayName</key><string>LassoCap</string>
+  <key>CFBundleIdentifier</key><string>com.lassocap.app</string>
+  <key>CFBundleExecutable</key><string>LassoCap</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>${VERSION:-0.1.0}</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>LSUIElement</key><true/>
+  <key>NSHighResolutionCapable</key><true/>
+</dict>
+</plist>
+PLIST
+
+# SIGN_IDENTITY=- 를 주면 인증서 없이(ad-hoc) 서명한다. 남에게 배포할 때 개인 인증서 정보를 넣지 않으려고 쓴다.
+IDENTITY="${SIGN_IDENTITY:-$(security find-identity -v -p codesigning | awk 'NR==1 && /\)/ {print $2}')}"
+if [ -n "$IDENTITY" ] && [ "$IDENTITY" != "-" ]; then
+  codesign --force --sign "$IDENTITY" "$APP"
+else
+  echo "서명 인증서가 없어 ad-hoc 서명합니다 (재빌드마다 화면 기록 권한을 다시 줘야 할 수 있음)"
+  codesign --force --sign - "$APP"
+fi
+echo "완료: $APP"

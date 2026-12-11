@@ -131,7 +131,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Settings.shared.fillWhite.toggle()
     }
 
-    @objc private func openSettings() {
+    /// 이미 실행 중인데 Finder·Spotlight 에서 다시 열면 설정 창을 띄운다.
+    /// 메뉴바 아이콘이 노치에 가려지거나 메뉴 막대 설정에서 꺼져도 설정·종료할 수 있게.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        openSettings()
+        return false
+    }
+
+    @objc func openSettings() {
         if settingsWC == nil {
             settingsWC = SettingsWindowController(onChange: { [weak self] in self?.applyHotkeys() })
         }

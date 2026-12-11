@@ -25,6 +25,15 @@ macOS 14(Sonoma) 이상, Apple Silicon·인텔 맥 모두 됩니다.
 
 메뉴바에 올가미 아이콘이 보이면 준비 끝입니다.
 
+### 메뉴바에 아이콘이 안 보이면
+
+단축키는 되는데 아이콘이 안 보이면 앱은 실행 중이고 아이콘만 가려진 것입니다.
+
+- **Applications 에서 LassoCap 을 한 번 더 열면** 단축키 설정 창이 뜹니다. 여기서 단축키를 바꾸거나 앱을 종료할 수 있습니다.
+- 노치가 있는 맥북은 메뉴바 아이콘이 많으면 넘친 아이콘이 노치 뒤로 숨습니다. ⌘ 를 누른 채 다른 아이콘을 끌어 정리하거나 몇 개를 끄세요.
+- macOS 26 은 시스템 설정 → 메뉴 막대 → **메뉴 막대에 허용**에서 LassoCap 을 켜야 보입니다.
+- Bartender·Ice 같은 정리 앱을 쓰면 숨김 영역에 들어가 있을 수 있습니다.
+
 ### 직접 빌드
 
 Xcode(또는 Command Line Tools)가 필요합니다.
@@ -35,6 +44,7 @@ scripts/make-app.sh          # dist/LassoCap.app
 open dist/LassoCap.app
 scripts/make-dmg.sh          # 배포용 dist/LassoCap.dmg
 ```
+
 
 ## 사용
 

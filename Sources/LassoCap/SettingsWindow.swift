@@ -125,13 +125,21 @@ final class SettingsWindowController: NSWindowController {
 
         let reset = NSButton(title: "기본값(⇧1~4)으로 되돌리기", target: self, action: #selector(resetDefaults))
         reset.bezelStyle = .rounded
+        let quit = NSButton(title: "LassoCap 종료", target: NSApp, action: #selector(NSApplication.terminate(_:)))
+        quit.bezelStyle = .rounded
+        let buttons = NSStackView(views: [reset, quit])
+        buttons.spacing = 10
 
         let note = NSTextField(wrappingLabelWithString:
             "⇧+숫자 조합을 쓰는 동안에는 다른 앱에서 그 기호(! @ # $)를 입력할 수 없습니다. 메뉴바의 '단축키 일시정지'로 잠시 끄거나 여기서 조합을 바꾸세요.")
         note.font = .systemFont(ofSize: 11)
         note.textColor = .secondaryLabelColor
+        let reopen = NSTextField(wrappingLabelWithString:
+            "메뉴바에 아이콘이 안 보이면(노치에 가려졌거나 시스템 설정 → 메뉴 막대에서 꺼진 경우) Applications 에서 LassoCap 을 한 번 더 열면 이 창이 뜹니다.")
+        reopen.font = .systemFont(ofSize: 11)
+        reopen.textColor = .secondaryLabelColor
 
-        let stack = NSStackView(views: [header, grid, reset, note])
+        let stack = NSStackView(views: [header, grid, buttons, note, reopen])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 14

@@ -140,7 +140,8 @@ final class OverlayView: NSView {
     private(set) var selection: CGPath?
     private(set) var strokes: [Stroke] = []
     private var strokePoints: [CGPoint] = []
-    private var strokeWidth: CGFloat = 4
+    /// 강조선 굵기 (고정)
+    private let strokeWidth: CGFloat = 4
     private var strokeColor: CGColor = Settings.shared.strokeColor
     private var paletteRects: [(rect: CGRect, hex: String)] = []
 
@@ -263,7 +264,7 @@ final class OverlayView: NSView {
         case .idle, .selecting:
             text = "\(shape.title) · 드래그로 영역 지정   1 전체 복사 · 2~4 모양 변경 · ⇧ 비율 고정 · Space 누른 채 놓기=바로 복사 · ESC 취소"
         case .annotating, .stroking:
-            text = "드래그로 강조 · 아래 색 클릭 또는 R O Y G B P K W · Enter/더블클릭 복사 · ⌘Z 되돌리기 · 1~3 굵기 (\(Int(strokeWidth))pt) · ESC 취소"
+            text = "드래그로 강조 · 숫자 1~8 또는 클릭으로 색 선택 · Enter/더블클릭 복사 · ⌘Z 되돌리기 · ESC 취소"
         }
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 13, weight: .medium),
@@ -303,6 +304,16 @@ final class OverlayView: NSView {
                 NSColor(white: 1, alpha: 0.3).setStroke()
             }
             ring.stroke()
+            // 왼쪽 위에 작은 숫자 (숫자 키로 고를 때 보는 번호)
+            let num = NSAttributedString(string: "\(i + 1)", attributes: [
+                .font: NSFont.systemFont(ofSize: 9, weight: .bold),
+                .foregroundColor: NSColor(white: 1, alpha: 0.9),
+            ])
+            let ns = num.size()
+            let badge = NSRect(x: r.minX - 6, y: r.maxY - ns.height + 2, width: max(ns.width + 5, ns.height + 1), height: ns.height + 1)
+            NSColor(white: 0, alpha: 0.85).setFill()
+            NSBezierPath(roundedRect: badge, xRadius: badge.height / 2, yRadius: badge.height / 2).fill()
+            num.draw(at: NSPoint(x: badge.midX - ns.width / 2, y: badge.minY + 0.5))
             paletteRects.append((r.insetBy(dx: -4, dy: -4), preset.hex))
         }
     }
@@ -419,18 +430,15 @@ final class OverlayView: NSView {
             return
         }
         if cmd { return }
-        if (phase == .annotating || phase == .stroking),
-           let preset = Settings.presetColors.first(where: { $0.keyCode == event.keyCode }) {
-            setStrokeColor(hex: preset.hex)
-            return
-        }
         if let d = OverlayView.digitKeyCodes[event.keyCode] {
             switch phase {
             case .idle, .selecting:
+                // 영역 지정 전: 1 전체 복사, 2~4 모양 바꾸기
                 if let kind = ShapeKind.fromDigit(d) { controller?.setShape(kind) }
             case .annotating, .stroking:
-                let widths: [Int: CGFloat] = [1: 3, 2: 6, 3: 10]
-                if let w = widths[d] { strokeWidth = w; needsDisplay = true }
+                // 영역 지정 후: 1~8 강조 색
+                let presets = Settings.presetColors
+                if d >= 1 && d <= presets.count { setStrokeColor(hex: presets[d - 1].hex) }
             }
         }
     }
@@ -438,7 +446,9 @@ final class OverlayView: NSView {
     /// 숫자 키 위치 → 숫자 (윗줄 숫자키와 숫자 패드)
     static let digitKeyCodes: [UInt16: Int] = [
         UInt16(kVK_ANSI_1): 1, UInt16(kVK_ANSI_2): 2, UInt16(kVK_ANSI_3): 3, UInt16(kVK_ANSI_4): 4,
+        UInt16(kVK_ANSI_5): 5, UInt16(kVK_ANSI_6): 6, UInt16(kVK_ANSI_7): 7, UInt16(kVK_ANSI_8): 8,
         UInt16(kVK_ANSI_Keypad1): 1, UInt16(kVK_ANSI_Keypad2): 2, UInt16(kVK_ANSI_Keypad3): 3, UInt16(kVK_ANSI_Keypad4): 4,
+        UInt16(kVK_ANSI_Keypad5): 5, UInt16(kVK_ANSI_Keypad6): 6, UInt16(kVK_ANSI_Keypad7): 7, UInt16(kVK_ANSI_Keypad8): 8,
     ]
 
     /// ⌘ 조합은 AppKit 이 keyDown 전에 여기로 먼저 보낸다. 메뉴가 없는 앱이라 여기서 직접 받아야 확실하다.

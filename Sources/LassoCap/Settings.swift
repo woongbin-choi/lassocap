@@ -126,13 +126,10 @@ final class Settings {
         set { d.set(newValue, forKey: "hotkeysPaused") }
     }
 
-    /// 오버레이 팔레트·메뉴에 나오는 기본 색. key 는 오버레이에서 누르는 글자.
-    /// keyCode 는 키 위치라 한글 입력 상태에서도 같은 키로 동작한다.
-    static let presetColors: [(name: String, hex: String, key: Character, keyCode: UInt16)] = [
-        ("빨강", "FF2626", "r", UInt16(kVK_ANSI_R)), ("주황", "FF8A00", "o", UInt16(kVK_ANSI_O)),
-        ("노랑", "FFD600", "y", UInt16(kVK_ANSI_Y)), ("초록", "22C55E", "g", UInt16(kVK_ANSI_G)),
-        ("파랑", "2F7BFF", "b", UInt16(kVK_ANSI_B)), ("보라", "A855F7", "p", UInt16(kVK_ANSI_P)),
-        ("검정", "000000", "k", UInt16(kVK_ANSI_K)), ("흰색", "FFFFFF", "w", UInt16(kVK_ANSI_W)),
+    /// 오버레이 팔레트·메뉴에 나오는 기본 색. 순서대로 오버레이에서 숫자 1~8 로 고른다.
+    static let presetColors: [(name: String, hex: String)] = [
+        ("빨강", "FF2626"), ("주황", "FF8A00"), ("노랑", "FFD600"), ("초록", "22C55E"),
+        ("파랑", "2F7BFF"), ("보라", "A855F7"), ("검정", "000000"), ("흰색", "FFFFFF"),
     ]
 
     /// 강조 브러시 색(RRGGBB). 마지막으로 쓴 색이 다음 캡처의 기본값이 된다.

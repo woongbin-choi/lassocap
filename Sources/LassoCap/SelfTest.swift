@@ -77,9 +77,31 @@ enum SelfTest {
             toast.cacheDisplay(in: toast.bounds, to: bmp)
             try? bmp.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(outDir)/toast.png"))
         }
-        let tOK = toast.bounds.width >= 240 && toast.bounds.height >= 50 && toast.titleLabel.stringValue == "복사되었습니다"
+        let tOK = toast.bounds.width >= 190 && toast.bounds.width < 300 && toast.bounds.height < 56
+            && toast.titleLabel.stringValue == "복사되었습니다"
         if !tOK { failures += 1 }
-        print("\(tOK ? "PASS" : "FAIL") 복사 알림 \(Int(toast.bounds.width))x\(Int(toast.bounds.height)) → \(outDir)/toast.png")
+        print("\(tOK ? "PASS" : "FAIL") 복사 알림 크기 \(Int(toast.bounds.width))x\(Int(toast.bounds.height)) → \(outDir)/toast.png")
+
+        // 튕기는 곡선: 0 에서 시작, 목표를 살짝 넘었다가, 끝에서 정확히 1
+        let samples = stride(from: 0.0, through: CopyToast.riseDuration, by: 0.01).map { CopyToast.bounce($0) }
+        let peak = samples.max() ?? 0
+        let bOK = CopyToast.bounce(0) == 0 && peak > 1.05 && peak < 1.2 && CopyToast.bounce(CopyToast.riseDuration) == 1
+        if !bOK { failures += 1 }
+        print("\(bOK ? "PASS" : "FAIL") 알림 튕김 곡선: 최대 \(String(format: "%.3f", Double(peak)))배 넘었다가 1 로 멈춤")
+
+        // 실제 알림 패널을 띄워 0.8초 돌린 뒤 화면 아래 가운데에 멈췄는지 확인 (화면에 잠깐 보임)
+        if let screen = NSScreen.main {
+            let p = CopyToast.show(detail: "자체 테스트", on: screen, duration: 1.2)
+            let rest = CopyToast.restingOrigin(size: p.frame.size, in: screen.visibleFrame)
+            let startY = p.frame.minY
+            RunLoop.main.run(until: Date().addingTimeInterval(0.8))
+            let f = p.frame
+            let lOK = abs(f.minY - rest.y) < 1 && abs(f.midX - screen.visibleFrame.midX) < 1
+                && startY < rest.y - 30 && p.alphaValue > 0.99
+            if !lOK { failures += 1 }
+            print("\(lOK ? "PASS" : "FAIL") 알림 실제 표시: 시작 y=\(Int(startY)) → 멈춤 y=\(Int(f.minY)) (기대 \(Int(rest.y)), 화면 아래 여백 \(Int(f.minY - screen.visibleFrame.minY)))")
+            p.orderOut(nil)
+        }
         // 단축키 녹화 표시: 한글 입력 상태여도 영문 자판 글자로
         for (code, want) in [(UInt16(0), "A"), (UInt16(6), "Z"), (UInt16(18), "1"), (UInt16(21), "4")] {
             let got = KeyCombo.asciiLabel(keyCode: code) ?? "nil"
@@ -248,11 +270,36 @@ enum SelfTest {
             press(v, w, keyCode: kDelete, chars: "\u{7F}")
             return v.strokes.isEmpty
         }
-        check("G(한글 ㅎ) → 다음 획이 초록") { v, w, _, _, _ in
+        let k4: UInt16 = 21, k8: UInt16 = 28
+        func lastHex(_ v: OverlayView) -> String? { v.strokes.last.map { Settings.hex(from: NSColor(cgColor: $0.color)!) } }
+        check("영역 지정 후 숫자 4 → 다음 획이 초록") { v, w, _, _, _ in
             select(v, w)
-            press(v, w, keyCode: kG, chars: "ㅎ")
+            press(v, w, keyCode: k4, chars: "4")
             stroke(v, w)
-            return v.strokes.last.map { Settings.hex(from: NSColor(cgColor: $0.color)!) } == "22C55E"
+            return lastHex(v) == "22C55E"
+        }
+        check("영역 지정 후 숫자 8 → 흰색, 숫자 1 → 빨강(전체 복사 아님)") { v, w, _, pb, closed in
+            select(v, w)
+            press(v, w, keyCode: k8, chars: "8"); stroke(v, w)
+            let white = lastHex(v) == "FFFFFF"
+            press(v, w, keyCode: k1, chars: "1"); stroke(v, w)
+            return white && lastHex(v) == "FF2626" && !closed.value && pb.data(forType: .png) == nil
+        }
+        check("글자 G 는 더 이상 색을 바꾸지 않음") { v, w, _, _, _ in
+            select(v, w)
+            press(v, w, keyCode: k1, chars: "1")      // 빨강으로 맞춘 뒤
+            press(v, w, keyCode: kG, chars: "ㅎ")     // 예전엔 초록이 되던 키
+            stroke(v, w)
+            return lastHex(v) == "FF2626"
+        }
+        check("팔레트 그림 저장 (숫자 배지 확인용)") { v, w, _, _, _ in
+            select(v, w)
+            guard let bmp = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return false }
+            v.cacheDisplay(in: v.bounds, to: bmp)
+            let file = NSTemporaryDirectory() + "lassocap-palette.png"
+            try? bmp.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: file))
+            print("      → \(file)")
+            return true
         }
         check("숫자 3 → 원") { v, w, _, _, _ in
             press(v, w, keyCode: k3, chars: "3")

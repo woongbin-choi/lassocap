@@ -77,8 +77,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let item = NSMenuItem(title: "강조 브러시 색", action: nil, keyEquivalent: "")
         let sub = NSMenu()
         var matched = false
-        for preset in Settings.presetColors {
-            let mi = NSMenuItem(title: "\(preset.name)   (오버레이에서 \(preset.key.uppercased()))",
+        for (i, preset) in Settings.presetColors.enumerated() {
+            let mi = NSMenuItem(title: "\(preset.name)   (오버레이에서 \(i + 1))",
                                 action: #selector(pickPreset(_:)), keyEquivalent: "")
             mi.target = self
             mi.representedObject = preset.hex

@@ -22,7 +22,7 @@ enum SelfTest {
         let stroke = Stroke(path: smoothPath([CGPoint(x: 250, y: 220), CGPoint(x: 300, y: 260), CGPoint(x: 350, y: 230)], closed: false),
                             width: 6, color: CGColor(red: 1, green: 0, blue: 0, alpha: 1))
         var failures = 0
-        for kind in ShapeKind.allCases where kind != .fullscreen {
+        for kind in ShapeKind.allCases where kind != .fullscreen && kind.isCaptureShape {
             for constrained in [false, true] {
                 let path = kind.shape.path(start: start, current: end, points: circlePts, constrained: constrained)
                 guard let img = Cropper.render(screenImage: screen, screenSize: size, clip: path,
@@ -65,6 +65,8 @@ enum SelfTest {
         }
         failures += overlayInteractionTests(screen: screen, size: size, scale: scale)
         failures += keyboardTests(screen: screen, size: size, scale: scale)
+        failures += CombineSelfTest.run(outDir: outDir)
+        failures += UpdateSelfTest.offline()
         // 전체 화면 결과 이미지(README 예시용)
         if let png = NSBitmapImageRep(cgImage: screen).representation(using: .png, properties: [:]) {
             try? png.write(to: URL(fileURLWithPath: "\(outDir)/fullscreen.png"))

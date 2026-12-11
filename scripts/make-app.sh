@@ -22,7 +22,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleIdentifier</key><string>com.lassocap.app</string>
   <key>CFBundleExecutable</key><string>LassoCap</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>${VERSION:-0.1.0}</string>
+  <key>CFBundleShortVersionString</key><string>${VERSION:-$(cat "$(dirname "$0")/../VERSION")}</string>
   <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSUIElement</key><true/>

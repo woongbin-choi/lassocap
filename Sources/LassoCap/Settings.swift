@@ -1,10 +1,11 @@
 import AppKit
 import Carbon.HIToolbox
 
-/// 캡처 종류. 순서가 기본 단축키 숫자(1~4)와 오버레이 안 숫자키 순서다.
-/// fullscreen 은 영역 지정 없이 마우스가 있는 화면 전체를 바로 복사한다.
+/// 단축키로 여는 기능. 순서가 기본 단축키 숫자(1~5)다.
+/// fullscreen 은 영역 지정 없이 마우스가 있는 화면 전체를 바로 복사하고,
+/// combine 은 캡처가 아니라 이미지 여러 장을 칸에 넣어 합치는 창을 연다.
 enum ShapeKind: String, CaseIterable, Codable {
-    case fullscreen, rectangle, ellipse, freeform
+    case fullscreen, rectangle, ellipse, freeform, combine
 
     var title: String {
         switch self {
@@ -12,8 +13,15 @@ enum ShapeKind: String, CaseIterable, Codable {
         case .rectangle: return "사각형"
         case .ellipse: return "원"
         case .freeform: return "자유형"
+        case .combine: return "이미지 합치기"
         }
     }
+
+    /// 메뉴·설정 창에 쓰는 이름
+    var menuTitle: String { self == .combine ? title : "\(title) 캡처" }
+
+    /// 오버레이에서 숫자로 고를 수 있는 캡처 모양인지
+    var isCaptureShape: Bool { self != .combine }
 
     var digit: Int { ShapeKind.allCases.firstIndex(of: self)! + 1 }
 
@@ -92,6 +100,7 @@ final class Settings {
         .rectangle: KeyCombo(keyCode: UInt32(kVK_ANSI_2), modifiers: UInt32(shiftKey), keyLabel: "2"),
         .ellipse: KeyCombo(keyCode: UInt32(kVK_ANSI_3), modifiers: UInt32(shiftKey), keyLabel: "3"),
         .freeform: KeyCombo(keyCode: UInt32(kVK_ANSI_4), modifiers: UInt32(shiftKey), keyLabel: "4"),
+        .combine: KeyCombo(keyCode: UInt32(kVK_ANSI_5), modifiers: UInt32(shiftKey), keyLabel: "5"),
     ]
 
     /// 저장된 단축키 형식 버전. 0.1.0(사각형=⇧1, 삼각형 있음)에서 저장한 값은 새 배치와 겹치므로 초기화한다.
@@ -120,6 +129,23 @@ final class Settings {
     }
 
     func resetHotkeys() { d.removeObject(forKey: "hotkeys") }
+
+    /// 하루 한 번 새 버전 확인 (기본 켬)
+    var autoCheckUpdates: Bool {
+        get { d.object(forKey: "autoCheckUpdates") as? Bool ?? true }
+        set { d.set(newValue, forKey: "autoCheckUpdates") }
+    }
+
+    var lastUpdateCheck: Date? {
+        get { d.object(forKey: "lastUpdateCheck") as? Date }
+        set { d.set(newValue, forKey: "lastUpdateCheck") }
+    }
+
+    /// 자동 확인으로 이미 알려 준 버전 (같은 버전을 매번 알리지 않게)
+    var lastAnnouncedVersion: String? {
+        get { d.string(forKey: "lastAnnouncedVersion") }
+        set { d.set(newValue, forKey: "lastAnnouncedVersion") }
+    }
 
     var hotkeysPaused: Bool {
         get { d.bool(forKey: "hotkeysPaused") }

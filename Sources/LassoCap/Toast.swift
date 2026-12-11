@@ -29,12 +29,12 @@ enum CopyToast {
     /// 마우스가 있는 화면 아래에 띄운다. 테스트에서 확인할 수 있게 만든 패널을 돌려준다.
     @discardableResult
     static func show(title: String = "복사되었습니다", detail: String?, on screen: NSScreen? = nil,
-                     duration: TimeInterval = 1.6) -> NSPanel {
+                     duration: TimeInterval = 1.6, symbol: String? = nil) -> NSPanel {
         timer?.invalidate()
         hideWork?.cancel()
         panel?.orderOut(nil)
 
-        let content = ToastView(title: title, detail: detail)
+        let content = ToastView(title: title, detail: detail, symbol: symbol)
         let size = content.fittingSize
         let p = NSPanel(contentRect: NSRect(origin: .zero, size: size),
                         styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -86,7 +86,7 @@ final class ToastView: NSView {
     let titleLabel: NSTextField
     let detailLabel: NSTextField?
 
-    init(title: String, detail: String?) {
+    init(title: String, detail: String?, symbol: String? = nil) {
         titleLabel = NSTextField(labelWithString: title)
         titleLabel.font = .systemFont(ofSize: 14, weight: .bold)
         titleLabel.textColor = .white
@@ -106,6 +106,7 @@ final class ToastView: NSView {
         layer?.borderWidth = 1
 
         let check = CheckBadge()
+        check.symbol = symbol
         let texts = NSStackView(views: [titleLabel] + (detailLabel.map { [$0] } ?? []))
         texts.orientation = .vertical
         texts.alignment = .leading
@@ -134,11 +135,26 @@ final class ToastView: NSView {
     }
 }
 
-/// 초록 원 안의 흰 체크
+/// 초록 원 안의 흰 체크. symbol 을 주면 파란 원 안에 그 SF Symbol 을 그린다(업데이트 알림 등).
 final class CheckBadge: NSView {
+    var symbol: String?
     override var intrinsicContentSize: NSSize { NSSize(width: 30, height: 30) }
 
     override func draw(_ dirtyRect: NSRect) {
+        if let symbol, let img = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 14, weight: .bold)) {
+            NSColor(srgbRed: 0.18, green: 0.48, blue: 1, alpha: 1).setFill()
+            NSBezierPath(ovalIn: bounds).fill()
+            let tinted = NSImage(size: img.size, flipped: false) { r in
+                img.draw(in: r)
+                NSColor.white.set()
+                r.fill(using: .sourceAtop)
+                return true
+            }
+            tinted.draw(in: NSRect(x: bounds.midX - img.size.width / 2, y: bounds.midY - img.size.height / 2,
+                                   width: img.size.width, height: img.size.height))
+            return
+        }
         NSColor(srgbRed: 0.20, green: 0.78, blue: 0.35, alpha: 1).setFill()
         NSBezierPath(ovalIn: bounds).fill()
         let c = NSBezierPath()

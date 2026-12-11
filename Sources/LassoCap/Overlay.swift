@@ -61,6 +61,7 @@ final class OverlayController {
     }
 
     func setShape(_ kind: ShapeKind) {
+        guard kind.isCaptureShape else { return }
         if kind == .fullscreen {
             // 오버레이가 떠 있을 때 전체 화면을 고르면 마우스가 있는 화면을 그대로 복사한다
             let mouse = NSEvent.mouseLocation

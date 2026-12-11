@@ -20,6 +20,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         HotkeyManager.shared.onTrigger = { [weak self] kind in self?.startCapture(kind) }
         applyHotkeys()
 
+        Updater.shared.startAutomaticChecks()
+
         if !CGPreflightScreenCaptureAccess() {
             CGRequestScreenCaptureAccess()
         }
@@ -29,11 +31,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
+        if let r = Updater.shared.available {
+            let up = NSMenuItem(title: "새 버전 \(r.version) 업데이트…", action: #selector(openSettings), keyEquivalent: "")
+            up.target = self
+            up.image = NSImage(systemSymbolName: "arrow.down.circle.fill", accessibilityDescription: nil)
+            menu.addItem(up)
+            menu.addItem(.separator())
+        }
         let hotkeys = Settings.shared.hotkeys
         let paused = Settings.shared.hotkeysPaused
         for kind in ShapeKind.allCases {
             let keyText = paused ? "" : "   \(hotkeys[kind]?.display ?? "")"
-            let item = NSMenuItem(title: "\(kind.title) 캡처\(keyText)", action: #selector(captureFromMenu(_:)), keyEquivalent: "")
+            let item = NSMenuItem(title: "\(kind.menuTitle)\(keyText)", action: #selector(captureFromMenu(_:)), keyEquivalent: "")
             item.target = self
             item.tag = kind.digit
             menu.addItem(item)
@@ -63,6 +72,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let kind = ShapeKind.fromDigit(sender.tag) else { return }
         // 메뉴가 닫힌 뒤 찍히도록 살짝 늦춘다
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { self.startCapture(kind) }
+    }
+
+    private var combine: CombineController?
+
+    /// 이미지 합치기 창. 이미 떠 있으면 앞으로 가져온다.
+    func openCombine() {
+        overlay?.close()
+        if let combine { combine.show(); return }
+        let c = CombineController()
+        c.onClose = { [weak self] in self?.combine = nil }
+        combine = c
+        c.show()
     }
 
     @objc private func togglePause() {
@@ -157,7 +178,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let failed = HotkeyManager.shared.registerAll()
         guard !failed.isEmpty else { return }
         let hotkeys = Settings.shared.hotkeys
-        let list = failed.map { "\($0.title) 캡처 (\(hotkeys[$0]?.display ?? "?"))" }.joined(separator: ", ")
+        let list = failed.map { "\($0.menuTitle) (\(hotkeys[$0]?.display ?? "?"))" }.joined(separator: ", ")
         let a = NSAlert()
         a.messageText = "단축키를 등록하지 못했습니다"
         a.informativeText = "\(list)\n다른 앱이 이미 쓰고 있을 수 있습니다. 설정에서 다른 조합으로 바꿔 주세요."
@@ -168,6 +189,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: 캡처
 
     private func startCapture(_ kind: ShapeKind) {
+        if kind == .combine {
+            openCombine()
+            return
+        }
         if let overlay {
             overlay.setShape(kind)
             return

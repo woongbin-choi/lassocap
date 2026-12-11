@@ -173,6 +173,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             do {
                 let shots = try await ScreenGrabber.captureAll()
                 guard !shots.isEmpty else { return }
+                if kind == .fullscreen {
+                    // 전체 화면: 오버레이 없이 마우스가 있는 화면을 바로 복사
+                    let mouse = NSEvent.mouseLocation
+                    let shot = shots.first(where: { $0.screen.frame.contains(mouse) }) ?? shots[0]
+                    let scale = shot.screen.backingScaleFactor
+                    ClipboardWriter.write(shot.image, pointScale: scale)
+                    NSSound(named: "Pop")?.play()
+                    CopyToast.show(detail: OverlayController.detail(title: kind.title, image: shot.image, scale: scale),
+                                   on: shot.screen)
+                    return
+                }
                 let oc = OverlayController(shots: shots, shape: kind, previousApp: previous)
                 oc.onClose = { [weak self] in self?.overlay = nil }
                 self.overlay = oc

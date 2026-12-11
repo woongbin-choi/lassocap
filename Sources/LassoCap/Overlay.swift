@@ -61,17 +61,48 @@ final class OverlayController {
     }
 
     func setShape(_ kind: ShapeKind) {
+        if kind == .fullscreen {
+            // 오버레이가 떠 있을 때 전체 화면을 고르면 마우스가 있는 화면을 그대로 복사한다
+            let mouse = NSEvent.mouseLocation
+            if let view = views.first(where: { $0.window?.frame.contains(mouse) == true }) ?? views.first {
+                copyFullScreen(from: view)
+            }
+            return
+        }
         views.forEach { $0.setShape(kind) }
     }
+
+    /// 마지막 복사 결과 설명 (알림 부제·테스트 확인용)
+    private(set) var lastCopyDetail: String?
+    /// 테스트에서는 알림·소리를 끈다
+    var showsToast = true
 
     func copy(from view: OverlayView) {
         guard let clip = view.selection,
               let img = Cropper.render(screenImage: view.image, screenSize: view.bounds.size, clip: clip,
                                        strokes: view.strokes, fillWhite: Settings.shared.fillWhite)
         else { close(); return }
-        ClipboardWriter.write(img, pointScale: view.scale, to: pasteboard)
-        NSSound(named: "Pop")?.play()
+        finishCopy(img, scale: view.scale, title: view.shape.title)
+    }
+
+    func copyFullScreen(from view: OverlayView) {
+        finishCopy(view.image, scale: view.scale, title: ShapeKind.fullscreen.title)
+    }
+
+    private func finishCopy(_ img: CGImage, scale: CGFloat, title: String) {
+        ClipboardWriter.write(img, pointScale: scale, to: pasteboard)
+        lastCopyDetail = OverlayController.detail(title: title, image: img, scale: scale)
+        let screen = views.first(where: { $0.window?.frame.contains(NSEvent.mouseLocation) == true })?.window?.screen
         close()
+        if showsToast {
+            NSSound(named: "Pop")?.play()
+            CopyToast.show(detail: lastCopyDetail, on: screen)
+        }
+    }
+
+    /// "사각형 · 640 × 320" — 크기는 화면 point 기준
+    static func detail(title: String, image: CGImage, scale: CGFloat) -> String {
+        "\(title) · \(Int((CGFloat(image.width) / scale).rounded())) × \(Int((CGFloat(image.height) / scale).rounded()))"
     }
 
     func close() {
@@ -230,7 +261,7 @@ final class OverlayView: NSView {
         let text: String
         switch phase {
         case .idle, .selecting:
-            text = "\(shape.title) · 드래그로 영역 지정   1~4 모양 변경 · ⇧ 비율 고정 · Space 누른 채 놓기=바로 복사 · ESC 취소"
+            text = "\(shape.title) · 드래그로 영역 지정   1 전체 복사 · 2~4 모양 변경 · ⇧ 비율 고정 · Space 누른 채 놓기=바로 복사 · ESC 취소"
         case .annotating, .stroking:
             text = "드래그로 강조 · 아래 색 클릭 또는 R O Y G B P K W · Enter/더블클릭 복사 · ⌘Z 되돌리기 · 1~3 굵기 (\(Int(strokeWidth))pt) · ESC 취소"
         }

@@ -10,8 +10,7 @@ protocol CaptureShape {
 extension ShapeKind {
     var shape: CaptureShape {
         switch self {
-        case .rectangle: return RectangleShape()
-        case .triangle: return TriangleShape()
+        case .fullscreen, .rectangle: return RectangleShape()   // 전체 화면은 오버레이를 거치지 않아 실제로 쓰이지 않는다
         case .ellipse: return EllipseShape()
         case .freeform: return FreeformShape()
         }
@@ -38,26 +37,6 @@ struct RectangleShape: CaptureShape {
 struct EllipseShape: CaptureShape {
     func path(start: CGPoint, current: CGPoint, points: [CGPoint], constrained: Bool) -> CGPath {
         CGPath(ellipseIn: dragRect(start, current, square: constrained), transform: nil)
-    }
-}
-
-/// 위 꼭짓점이 가운데인 이등변삼각형. ⇧ 면 정삼각형.
-struct TriangleShape: CaptureShape {
-    func path(start: CGPoint, current: CGPoint, points: [CGPoint], constrained: Bool) -> CGPath {
-        let dx = current.x - start.x
-        var dy = current.y - start.y
-        if constrained {
-            let h = abs(dx) * sqrt(3) / 2
-            dy = dy < 0 ? -h : h
-        }
-        let r = CGRect(x: min(start.x, start.x + dx), y: min(start.y, start.y + dy),
-                       width: abs(dx), height: abs(dy))
-        let p = CGMutablePath()
-        p.move(to: CGPoint(x: r.midX, y: r.maxY))
-        p.addLine(to: CGPoint(x: r.minX, y: r.minY))
-        p.addLine(to: CGPoint(x: r.maxX, y: r.minY))
-        p.closeSubpath()
-        return p
     }
 }
 

@@ -22,7 +22,7 @@ enum SelfTest {
         let stroke = Stroke(path: smoothPath([CGPoint(x: 250, y: 220), CGPoint(x: 300, y: 260), CGPoint(x: 350, y: 230)], closed: false),
                             width: 6, color: CGColor(red: 1, green: 0, blue: 0, alpha: 1))
         var failures = 0
-        for kind in ShapeKind.allCases {
+        for kind in ShapeKind.allCases where kind != .fullscreen {
             for constrained in [false, true] {
                 let path = kind.shape.path(start: start, current: end, points: circlePts, constrained: constrained)
                 guard let img = Cropper.render(screenImage: screen, screenSize: size, clip: path,
@@ -65,6 +65,21 @@ enum SelfTest {
         }
         failures += overlayInteractionTests(screen: screen, size: size, scale: scale)
         failures += keyboardTests(screen: screen, size: size, scale: scale)
+        // 전체 화면 결과 이미지(README 예시용)
+        if let png = NSBitmapImageRep(cgImage: screen).representation(using: .png, properties: [:]) {
+            try? png.write(to: URL(fileURLWithPath: "\(outDir)/fullscreen.png"))
+        }
+        // 복사 알림 모양: 그려서 파일로 남기고 크기·문구 확인
+        let toast = ToastView(title: "복사되었습니다", detail: "사각형 · 640 × 320")
+        toast.frame = NSRect(origin: .zero, size: toast.fittingSize)
+        toast.layoutSubtreeIfNeeded()
+        if let bmp = toast.bitmapImageRepForCachingDisplay(in: toast.bounds) {
+            toast.cacheDisplay(in: toast.bounds, to: bmp)
+            try? bmp.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(outDir)/toast.png"))
+        }
+        let tOK = toast.bounds.width >= 240 && toast.bounds.height >= 50 && toast.titleLabel.stringValue == "복사되었습니다"
+        if !tOK { failures += 1 }
+        print("\(tOK ? "PASS" : "FAIL") 복사 알림 \(Int(toast.bounds.width))x\(Int(toast.bounds.height)) → \(outDir)/toast.png")
         // 단축키 녹화 표시: 한글 입력 상태여도 영문 자판 글자로
         for (code, want) in [(UInt16(0), "A"), (UInt16(6), "Z"), (UInt16(18), "1"), (UInt16(21), "4")] {
             let got = KeyCombo.asciiLabel(keyCode: code) ?? "nil"
@@ -99,6 +114,7 @@ enum SelfTest {
             win.contentView = view
             let oc = OverlayController(shots: [], shape: shape, previousApp: nil)
             oc.pasteboard = pb
+            oc.showsToast = false
             oc.attachForTesting(view)
             steps(view, win)
             let rep = pb.data(forType: .png).flatMap { NSBitmapImageRep(data: $0) }
@@ -204,6 +220,7 @@ enum SelfTest {
             w.contentView = v
             let oc = OverlayController(shots: [], shape: shape, previousApp: nil)
             oc.pasteboard = pb
+            oc.showsToast = false
             let closed = ClosedFlag()
             oc.onClose = { closed.value = true }
             oc.attachForTesting(v)
@@ -211,7 +228,7 @@ enum SelfTest {
             if !ok { failures += 1 }
             print("\(ok ? "PASS" : "FAIL") 키 \(name)")
         }
-        let kZ: UInt16 = 6, kDelete: UInt16 = 51, kG: UInt16 = 5, k2: UInt16 = 19, kEnter: UInt16 = 36, kEsc: UInt16 = 53
+        let kZ: UInt16 = 6, kDelete: UInt16 = 51, kG: UInt16 = 5, k1: UInt16 = 18, k3: UInt16 = 20, kEnter: UInt16 = 36, kEsc: UInt16 = 53
 
         check("⌘Z(한글 상태) 강조 2개 → 1개") { v, w, _, _, _ in
             select(v, w); stroke(v, w); stroke(v, w)
@@ -237,9 +254,20 @@ enum SelfTest {
             stroke(v, w)
             return v.strokes.last.map { Settings.hex(from: NSColor(cgColor: $0.color)!) } == "22C55E"
         }
-        check("숫자 2 → 삼각형") { v, w, _, _, _ in
-            press(v, w, keyCode: k2, chars: "2")
-            return v.shape == .triangle
+        check("숫자 3 → 원") { v, w, _, _, _ in
+            press(v, w, keyCode: k3, chars: "3")
+            return v.shape == .ellipse
+        }
+        check("숫자 1 → 영역 지정 없이 화면 전체 복사") { v, w, oc, pb, closed in
+            press(v, w, keyCode: k1, chars: "1")
+            let rep = pb.data(forType: .png).flatMap { NSBitmapImageRep(data: $0) }
+            return rep?.pixelsWide == screen.width && rep?.pixelsHigh == screen.height && closed.value
+                && oc.lastCopyDetail == "전체 화면 · \(Int(size.width)) × \(Int(size.height))"
+        }
+        check("복사 알림 문구: 모양 · 크기") { v, w, oc, _, _ in
+            select(v, w)
+            press(v, w, keyCode: kEnter, chars: "\r")
+            return oc.lastCopyDetail == "사각형 · 200 × 100"
         }
         check("Enter → 복사") { v, w, _, pb, closed in
             select(v, w); stroke(v, w)

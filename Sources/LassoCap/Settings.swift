@@ -1,14 +1,15 @@
 import AppKit
 import Carbon.HIToolbox
 
-/// 캡처 모양 종류. 순서가 기본 단축키 숫자(1~4)와 오버레이 안 숫자키 전환 순서다.
+/// 캡처 종류. 순서가 기본 단축키 숫자(1~4)와 오버레이 안 숫자키 순서다.
+/// fullscreen 은 영역 지정 없이 마우스가 있는 화면 전체를 바로 복사한다.
 enum ShapeKind: String, CaseIterable, Codable {
-    case rectangle, triangle, ellipse, freeform
+    case fullscreen, rectangle, ellipse, freeform
 
     var title: String {
         switch self {
+        case .fullscreen: return "전체 화면"
         case .rectangle: return "사각형"
-        case .triangle: return "삼각형"
         case .ellipse: return "원"
         case .freeform: return "자유형"
         }
@@ -85,13 +86,23 @@ final class Settings {
     static let shared = Settings()
     private let d = UserDefaults.standard
 
-    /// 기본값: ⇧1 사각형 · ⇧2 삼각형 · ⇧3 원 · ⇧4 자유형
+    /// 기본값: ⇧1 전체 화면 · ⇧2 사각형 · ⇧3 원 · ⇧4 자유형
     static let defaultHotkeys: [ShapeKind: KeyCombo] = [
-        .rectangle: KeyCombo(keyCode: UInt32(kVK_ANSI_1), modifiers: UInt32(shiftKey), keyLabel: "1"),
-        .triangle: KeyCombo(keyCode: UInt32(kVK_ANSI_2), modifiers: UInt32(shiftKey), keyLabel: "2"),
+        .fullscreen: KeyCombo(keyCode: UInt32(kVK_ANSI_1), modifiers: UInt32(shiftKey), keyLabel: "1"),
+        .rectangle: KeyCombo(keyCode: UInt32(kVK_ANSI_2), modifiers: UInt32(shiftKey), keyLabel: "2"),
         .ellipse: KeyCombo(keyCode: UInt32(kVK_ANSI_3), modifiers: UInt32(shiftKey), keyLabel: "3"),
         .freeform: KeyCombo(keyCode: UInt32(kVK_ANSI_4), modifiers: UInt32(shiftKey), keyLabel: "4"),
     ]
+
+    /// 저장된 단축키 형식 버전. 0.1.0(사각형=⇧1, 삼각형 있음)에서 저장한 값은 새 배치와 겹치므로 초기화한다.
+    private static let hotkeysVersion = 2
+
+    private init() {
+        if d.integer(forKey: "hotkeysVersion") < Settings.hotkeysVersion {
+            d.removeObject(forKey: "hotkeys")
+            d.set(Settings.hotkeysVersion, forKey: "hotkeysVersion")
+        }
+    }
 
     var hotkeys: [ShapeKind: KeyCombo] {
         get {
